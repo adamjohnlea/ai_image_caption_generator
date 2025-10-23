@@ -28,6 +28,8 @@ import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from typing import Optional
+import sys
+import platform
 
 # --- Simple local config storage for OpenAI API key ---
 _CONFIG_FILENAME = ".ai_image_captioner.json"
@@ -91,14 +93,94 @@ def _save_api_key_to_config(key: str) -> None:
         pass
     os.replace(tmp_path, path)
 
-# Optional drag-and-drop via tkinterdnd2
-try:
-    from tkinterdnd2 import DND_FILES, TkinterDnD  # type: ignore
-    _DND_AVAILABLE = True
-except Exception:  # pragma: no cover
-    TkinterDnD = None  # type: ignore
-    DND_FILES = None  # type: ignore
+# Optional drag-and-drop via tkinterdnd2 (with robust fallbacks)
+# On some systems (especially macOS with Apple Silicon), the bundled tkdnd
+# binary in tkinterdnd2 may not match the installed Tk, causing runtime load
+# errors like: cannot find symbol "tkdnd_Init". We try a few popular forks and
+# capture the reason for better guidance.
+TkinterDnD = None  # type: ignore
+DND_FILES = None  # type: ignore
+_DND_AVAILABLE = False
+_DND_REASON = ""
+
+def _try_import_tkinterdnd_variants():
+    global TkinterDnD, DND_FILES, _DND_AVAILABLE, _DND_REASON
+
+    # Prefer the more up-to-date/forked variants first when running on modern
+    # Python/Tk where tkinter.tix is no longer available (Python 3.13+/Tk 8.7+/9.0+).
+    try:
+        py_major, py_minor = (int(x) for x in tk.TkVersion.__str__().split(".")[:2])  # type: ignore[attr-defined]
+    except Exception:
+        py_major = py_minor = 0  # not used if detection fails
+
+    prefer_universal = False
+    try:
+        # If Python >= 3.13 or Tk >= 8.7, default tkinterdnd2 may import tkinter.tix,
+        # which was removed; the universal fork drops that import.
+        import sys
+        prefer_universal = (sys.version_info >= (3, 13)) or (tk.TkVersion >= 8.7)
+    except Exception:
+        pass
+
+    variants = []
+    if prefer_universal:
+        variants.extend([
+            ("tkinterdnd2_universal", "tkinterdnd2-universal (modern fork)"),
+            ("tkinterdnd2_universal2", "tkinterdnd2_universal2"),
+            ("tkinterdnd2", "standard tkinterdnd2"),
+            ("TkinterDnD2", "TkinterDnD2 (capitalized package name)"),
+        ])
+    else:
+        variants.extend([
+            ("tkinterdnd2", "standard tkinterdnd2"),
+            ("tkinterdnd2_universal", "tkinterdnd2-universal (modern fork)"),
+            ("tkinterdnd2_universal2", "tkinterdnd2_universal2"),
+            ("TkinterDnD2", "TkinterDnD2 (capitalized package name)"),
+        ])
+
+    errors = []
+    tix_issue_detected = False
+    for mod_name, desc in variants:
+        try:
+            mod = __import__(mod_name, fromlist=["*"])
+            TkinterDnD = getattr(mod, "TkinterDnD")
+            DND_FILES = getattr(mod, "DND_FILES")
+            _DND_AVAILABLE = True
+            _DND_REASON = ""
+            return
+        except Exception as e:  # pragma: no cover
+            msg = str(e)
+            if "cannot import name 'tix'" in msg or "tix" in msg.lower():
+                tix_issue_detected = True
+            errors.append(f"{mod_name}: {e}")
     _DND_AVAILABLE = False
+    if tix_issue_detected:
+        # Attempt a compatibility shim: provide a minimal tkinter.tix module so legacy
+        # tkinterdnd2 can import on Python 3.13+/Tk 8.7/9.0 where tix was removed.
+        try:
+            import sys as _sys
+            import types as _types
+            # Ensure base tkinter is imported so package namespace exists
+            import tkinter as _tk
+            if "tkinter.tix" not in _sys.modules:
+                _sys.modules["tkinter.tix"] = _types.ModuleType("tix")
+            # Retry standard tkinterdnd2 import with shim
+            mod = __import__("tkinterdnd2", fromlist=["*"])
+            TkinterDnD = getattr(mod, "TkinterDnD")
+            DND_FILES = getattr(mod, "DND_FILES")
+            _DND_AVAILABLE = True
+            _DND_REASON = "Loaded via tkinter.tix compatibility shim"
+            return
+        except Exception as _shim_err:  # pragma: no cover
+            _DND_REASON = (
+                "tkinterdnd2 import attempted to use tkinter.tix, which is removed in Python 3.13+/Tk 9. "
+                "Install the modern fork: pip install -U tkinterdnd2-universal; "
+                f"shim attempt failed: {_shim_err}"
+            )
+    else:
+        _DND_REASON = "; ".join(errors) if errors else "Unknown import error"
+
+_try_import_tkinterdnd_variants()
 
 # Reuse captioning logic from CLI module
 try:
@@ -138,6 +220,65 @@ def _parse_dropped_path(data: str) -> Optional[str]:
     return data.split()[0]
 
 
+def _collect_env_info() -> str:
+    try:
+        import tkinter
+        tk_ver = getattr(tkinter, 'TkVersion', tk.TkVersion)
+        tcl_ver = getattr(tkinter, 'TclVersion', tk.TclVersion)
+    except Exception:
+        tk_ver = tk.TkVersion
+        tcl_ver = tk.TclVersion
+    lines = [
+        f"Python: {sys.version.splitlines()[0]}",
+        f"Executable: {sys.executable}",
+        f"Platform: {platform.platform()}",
+        f"Tk version: {tk_ver}",
+        f"Tcl version: {tcl_ver}",
+        f"DnD available: {_DND_AVAILABLE}",
+    ]
+    if not _DND_AVAILABLE:
+        lines.append(f"DnD reason: {_DND_REASON or 'Unknown'}")
+    try:
+        import tkinter as _tk
+        lines.append(f"tkinter module: {_tk.__file__}")
+    except Exception:
+        pass
+    # which tkinterdnd variant loaded
+    dnd_variant = None
+    try:
+        dnd_variant = TkinterDnD.__module__ if TkinterDnD else None
+    except Exception:
+        dnd_variant = None
+    lines.append(f"DnD module: {dnd_variant or 'not loaded'}")
+    return "\n".join(lines)
+
+
+def _show_env_info(parent: tk.Tk) -> None:
+    top = tk.Toplevel(parent)
+    top.title("Environment Info")
+    top.geometry("720x380")
+    frm = ttk.Frame(top, padding=10)
+    frm.pack(fill=tk.BOTH, expand=True)
+    txt = tk.Text(frm, wrap=tk.WORD)
+    txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    scr = ttk.Scrollbar(frm, orient=tk.VERTICAL, command=txt.yview)
+    scr.pack(side=tk.RIGHT, fill=tk.Y)
+    txt.configure(yscrollcommand=scr.set)
+    info = _collect_env_info()
+    txt.insert("1.0", info)
+    txt.configure(state=tk.DISABLED)
+
+    def _copy():
+        parent.clipboard_clear()
+        parent.clipboard_append(info)
+        messagebox.showinfo("Copied", "Environment info copied to clipboard.")
+
+    btns = ttk.Frame(top)
+    btns.pack(fill=tk.X, pady=(6, 0))
+    ttk.Button(btns, text="Copy to Clipboard", command=_copy).pack(side=tk.LEFT)
+    ttk.Button(btns, text="Close", command=top.destroy).pack(side=tk.RIGHT)
+
+
 class CaptionerApp:
     def __init__(self) -> None:
         # Root window (try TkinterDnD.Tk; on failure, fall back to tk.Tk and disable DnD)
@@ -153,6 +294,16 @@ class CaptionerApp:
             self.root = tk.Tk()
         self.root.title("AI Image Captioner")
         self.root.geometry("640x480")
+
+        # Menu bar with Help -> Environment Info
+        try:
+            menubar = tk.Menu(self.root)
+            helpmenu = tk.Menu(menubar, tearoff=0)
+            helpmenu.add_command(label="Environment Info", command=lambda: _show_env_info(self.root))
+            menubar.add_cascade(label="Help", menu=helpmenu)
+            self.root.config(menu=menubar)
+        except Exception:
+            pass
 
         # Workaround: sometimes a default root is implicitly created (e.g., by tkinterdnd2)
         # which shows up as an extra empty Tk window. If such a root exists and it's not
@@ -201,11 +352,18 @@ class CaptionerApp:
             self.drop_zone.drop_target_register(DND_FILES)  # type: ignore[attr-defined]
             self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
         else:  # make it clear it's not active
-            reason = (
-                "tkdnd failed to load" if _DND_AVAILABLE else "tkinterdnd2 not installed/loaded"
-            )
+            # If imports failed, show combined reason to aid user in fixing.
+            reason = _DND_REASON or ("tkinterdnd2 not installed/loaded")
+            active_py = os.path.basename(sys.executable) if sys.executable else "python"
             self.drop_zone.configure(
-                text=f"Drag-and-drop unavailable ({reason})\nUse Browse to select a file."
+                text=(
+                    "Drag-and-drop unavailable (tkdnd failed to load)\n"
+                    f"{reason}\n"
+                    f"Active interpreter: {sys.executable}\n"
+                    "Tip: Ensure tkinterdnd2-universal is installed in this environment:\n"
+                    f"  {active_py} -m pip install -U tkinterdnd2-universal\n"
+                    "Use Browse to select a file."
+                )
             )
 
         # File path entry + browse

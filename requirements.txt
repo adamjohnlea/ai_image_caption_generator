@@ -1,5 +1,8 @@
 openai>=1.0.0,<2
+Flask>=2.2
 # For drag-and-drop support in the Tkinter GUI
 # This package bundles tkdnd and provides cross-platform DnD widgets
 # If installation fails on your system, you can still use the GUI without DnD.
 tkinterdnd2>=0.4.2
+# Modern fork of tkinterdnd2 (recommended for Python 3.13+/Tk 8.7+/9.0)
+tkinterdnd2-universal
