@@ -1,0 +1,95 @@
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.venv*/
+.pyenv/
+.python-version
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache/
+.pytest_cache/
+coverage.xml
+nosetests.xml
+coverage_html_report/
+
+# Type checkers / linters
+.mypy_cache/
+.dmypy.json
+ruff_cache/
+.ruff_cache/
+.pyre/
+.pytype/
+
+# Jupyter / IPython
+.ipynb_checkpoints/
+
+# IDEs and editors
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+
+# OS-specific files
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+desktop.ini
+
+# Logs and local data
+*.log
+logs/
+
+# Local environment and secrets (do not commit API keys)
+.env
+.env.*
+*.env
+
+# Tkinter DnD libraries or build artifacts (none expected here, but safe)
+tkdnd/
+
+# Photos or sample images (if you test locally, don't accidentally commit large files)
+*.bmp
+*.gif
+*.jpg
+*.jpeg
+*.png
+*.tiff
+*.webp
+
+# PyCharm project settings (already covered by .idea/, but keep explicit)
+.ai_image_caption_generator.iml

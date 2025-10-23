@@ -1,0 +1,5 @@
+openai>=1.0.0,<2
+# For drag-and-drop support in the Tkinter GUI
+# This package bundles tkdnd and provides cross-platform DnD widgets
+# If installation fails on your system, you can still use the GUI without DnD.
+tkinterdnd2>=0.4.2
