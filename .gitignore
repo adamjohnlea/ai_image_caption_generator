@@ -57,7 +57,7 @@ ruff_cache/
 .ipynb_checkpoints/
 
 # IDEs and editors
-.idea/
+.idea
 *.iml
 .vscode/
 *.swp
