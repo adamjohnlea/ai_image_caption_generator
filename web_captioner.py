@@ -22,17 +22,75 @@ from __future__ import annotations
 import os
 import json
 import tempfile
+import base64
+import mimetypes
 from typing import Optional
 
 from flask import Flask, request, jsonify, Response
 
+# Inline captioning logic so the project no longer depends on the CLI module
 try:
-    from caption_image import caption_image, DEFAULT_MODEL
+    from openai import OpenAI
 except Exception:  # pragma: no cover
-    caption_image = None  # type: ignore
-    DEFAULT_MODEL = "gpt-4o-mini"  # fallback
+    OpenAI = None  # type: ignore
+
+DEFAULT_MODEL = "gpt-4o-mini"
 
 CONFIG_FILENAME = ".ai_image_captioner.json"
+
+
+def _infer_mime_type(path: str) -> str:
+    mime, _ = mimetypes.guess_type(path)
+    return mime or "application/octet-stream"
+
+
+def _encode_image_to_data_url(path: str) -> str:
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"Image file not found: {path}")
+    mime = _infer_mime_type(path)
+    with open(path, "rb") as f:
+        data = f.read()
+    b64 = base64.b64encode(data).decode("utf-8")
+    return f"data:{mime};base64,{b64}"
+
+
+def _build_prompt() -> str:
+    return (
+        "You are an assistant that writes concise, vivid captions for images. "
+        "Describe what is in the image in one or two sentences. Avoid speculative details."
+    )
+
+
+def caption_image(image_path: str, model: str = DEFAULT_MODEL, max_tokens: int = 100, api_key: Optional[str] = None) -> str:
+    if OpenAI is None:
+        raise RuntimeError("The 'openai' package is required. Install with: pip install openai")
+    key = api_key or os.getenv("OPENAI_API_KEY")
+    if not key:
+        raise EnvironmentError("OPENAI_API_KEY environment variable is not set.")
+    data_url = _encode_image_to_data_url(image_path)
+    client = OpenAI(api_key=key)
+    prompt_text = _build_prompt()
+    try:
+        resp = client.chat.completions.create(
+            model=model,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt_text},
+                        {"type": "image_url", "image_url": {"url": data_url}},
+                    ],
+                }
+            ],
+            temperature=0.4,
+            max_tokens=max_tokens,
+        )
+    except Exception as e:
+        raise RuntimeError(f"OpenAI API call failed: {e}") from e
+    message = resp.choices[0].message if resp and resp.choices else None
+    if not message or not getattr(message, "content", None):
+        raise RuntimeError("Empty response from OpenAI API")
+    return message.content.strip()
 
 
 def _get_config_path() -> str:
@@ -360,9 +418,6 @@ def set_api_key():
 
 @app.post("/caption")
 def do_caption():
-    if caption_image is None:
-        return jsonify({"error": "caption_image module not available"}), 500
-
     if "file" not in request.files:
         return jsonify({"error": "No file part in request"}), 400
 
